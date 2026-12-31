@@ -522,6 +522,10 @@ body.hide .ap,body.hide #ini,body.hide .ce,body.hide .ai[data-f="tot"],body.hide
 .setgrp.setsep{margin-top:6px;padding-top:14px;border-top:1px solid var(--line)}
 .setlbl{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 .setmail{font-size:13px;color:var(--ink2);overflow-wrap:anywhere;padding:0 2px 2px}
+.fechaf>span{font-size:13px;color:var(--ink2)}
+.field .tbd{display:flex;flex-direction:row;align-items:center;gap:8px;margin-top:2px;font-size:13px;cursor:pointer}
+.field .tbd input{width:18px;height:18px;min-height:0;padding:0;accent-color:var(--accent);flex:none}
+.field input:disabled{opacity:.45}
 .setitem{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);width:100%}
 .setitem:hover{background:var(--wash)}
 .setitem:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -748,9 +752,50 @@ function writeAsset(id,obj){
   state.activos[id]=obj;renderAll(true);
   return enqueue(function(){return db.doc("activos/"+id).set(obj)});
 }
+/* papelera: los activos borrados quedan guardados (con la marca "eliminado") y no se muestran */
+function liveAct(o){var r={};Object.keys(o||{}).forEach(function(k){if(o[k]&&!o[k].eliminado)r[k]=clone(o[k])});return r}
+function trashList(){
+  return Object.keys(store.activos||{}).filter(function(k){return store.activos[k]&&store.activos[k].eliminado}).map(function(k){return {id:k,a:store.activos[k]}}).sort(function(x,y){return x.a.eliminado<y.a.eliminado?1:-1});
+}
+function trashAsset(id,soloAnio){
+  var a=state.activos[id];if(!a)return null;
+  var tid="papelera-"+rid(),e=clone(a);
+  e.eliminado=new Date().toISOString();e.origen=id;if(soloAnio)e.soloAnio=soloAnio;
+  var p=db.doc("activos/"+tid).set(e);enqueue(function(){return p});
+  return tid;
+}
+function dropTrash(tid){var p=db.doc("activos/"+tid).delete();enqueue(function(){return p})}
+function restoreTrash(tid){
+  var e=store.activos[tid];if(!e||!e.eliminado)return false;
+  var o=clone(e),orig=o.origen,solo=o.soloAnio;
+  delete o.eliminado;delete o.origen;delete o.soloAnio;
+  var live=orig&&state.activos[orig];
+  if(solo&&live){
+    var n=clone(live),pf=solo+"-";
+    n.anios=(n.anios||[]).filter(function(y){return y!==solo}).concat([solo]).sort(function(x,y){return x-y});
+    n.lecturas=(n.lecturas||[]).filter(function(r){return r.f.indexOf(pf)!==0}).concat((o.lecturas||[]).filter(function(r){return r.f.indexOf(pf)===0})).sort(function(x,y){return x.f<y.f?-1:x.f>y.f?1:0});
+    writeAsset(orig,n);
+  }else{
+    writeAsset(orig&&!state.activos[orig]?orig:"a"+rid(),o);
+  }
+  dropTrash(tid);
+  return true;
+}
 function deleteAsset(id){
+  var tid=trashAsset(id,null);
   delete state.activos[id];renderAll(true);
-  return enqueue(function(){return db.doc("activos/"+id).delete()});
+  enqueue(function(){return db.doc("activos/"+id).delete()});
+  return tid;
+}
+function openPapelera(){
+  var L=trashList(),h=sheetHead("Papelera","Los activos que borraste. Recuperalos con todo su historial.");
+  if(!L.length)h+='<p class="hint">No hay nada en la papelera.</p>';
+  L.forEach(function(x){
+    var a=x.a,cc=CATS.filter(function(c){return c[0]===a.categoria})[0];
+    h+='<div class="lect"><span><b>'+esc(a.nombre)+'</b><br><small class="hint">'+esc(cc?cc[1]:"")+' · '+(a.soloAnio?'solo de '+a.soloAnio+' · ':'')+'borrado el '+fdate(String(a.eliminado).slice(0,10))+'</small></span><span style="display:flex;gap:4px"><button type="button" style="color:var(--accent);font-weight:700" data-trashrestore="'+esc(x.id)+'">Recuperar</button><button type="button" data-trashdel="'+esc(x.id)+'">Borrar</button></span></div>';
+  });
+  h+='<div class="btns"><button class="btn primary" type="button" data-close>Listo</button></div>';
+  openSheet(h);
 }
 function writeAportes(){
   var o={m:state.aportes.m,inicio:state.aportes.inicio};
@@ -1303,7 +1348,7 @@ var ICO_DEL='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h
 function ahCardHTML(x){
   var a=x.a,T=ahTotals(a),mon=a.moneda,arch=!!a.archivado,on=!arch&&!!a.mostrar,id=esc(x.id);
   var h='<article class="acard'+(on?" on":"")+(arch?" arch":"")+'"><div class="achd"><h3 class="acnm">'+esc(a.nombre)+'</h3><span class="abadge'+(on?" on":"")+'">'+(arch?"Archivado":on?"En el inicio":"Oculto")+'</span></div>';
-  h+='<div class="acdate">'+(a.fecha?'Hasta el '+fdate(a.fecha):'Sin fecha')+'</div>';
+  h+='<div class="acdate">'+(a.fecha?'Hasta el '+fdate(a.fecha):'Fecha a determinar')+'</div>';
   h+='<div class="acstats"><div><span>Disponible</span><b class="'+(T.disp<0?"neg":"")+'">'+ahMoney(T.disp,mon)+'</b></div><div><span>Meta</span><b>'+(T.meta>0?ahMoney(T.meta,mon):'—')+'</b></div><div><span>Avance</span><b>'+(T.meta>0?pctOf(T.ah,T.meta)+' %':'—')+'</b></div></div>';
   h+=barHTML(T.meta,T.ah,T.gas,"Avance de "+a.nombre,true);
   var P=ahPlan(a,T);
@@ -1383,7 +1428,7 @@ function renderAhorros(){
     box.innerHTML=h;return;
   }
   if(ahNew){
-    h+='<div class="aform"><div class="arow"><label class="field">Nombre<input class="ai" id="ai-new-name" data-enter="create" maxlength="60" placeholder="Ej.: Viaje a Brasil" value="'+esc(ahDraft.n)+'"></label><label class="field">Fecha para lograrlo (opcional)<input class="ai" type="date" id="ai-new-fecha" value="'+esc(ahDraft.f)+'"></label><label class="field">Moneda<select id="ai-new-mon"><option value="ARS"'+(ahDraft.m!=="USD"?" selected":"")+'>Pesos ($)</option><option value="USD"'+(ahDraft.m==="USD"?" selected":"")+'>Dólares (US$)</option></select></label></div><div class="btns"><button class="btn" type="button" data-ahcancel>Cancelar</button><button class="btn primary" type="button" data-ahcreate>Crear ahorro</button></div></div>';
+    h+='<div class="aform"><div class="arow"><label class="field">Nombre<input class="ai" id="ai-new-name" data-enter="create" maxlength="60" placeholder="Ej.: Viaje a Brasil" value="'+esc(ahDraft.n)+'"></label>'+fechaField("Fecha para lograrlo (opcional)",'id="ai-new-fecha"',ahDraft.f,!!ahDraft.tbd)+'<label class="field">Moneda<select id="ai-new-mon"><option value="ARS"'+(ahDraft.m!=="USD"?" selected":"")+'>Pesos ($)</option><option value="USD"'+(ahDraft.m==="USD"?" selected":"")+'>Dólares (US$)</option></select></label></div><div class="btns"><button class="btn" type="button" data-ahcancel>Cancelar</button><button class="btn primary" type="button" data-ahcreate>Crear ahorro</button></div></div>';
     box.innerHTML=h;return;
   }
   if(ahMode==="list"){
@@ -1398,7 +1443,7 @@ function renderAhorros(){
   }
   var a=state.ahorros[ahSel];
   h='<button type="button" class="back" data-ahback>‹ Todos mis ahorros</button>'+h;
-  h+='<div class="arow"><label class="field">Nombre<input class="ai" data-f="name" maxlength="60" value="'+esc(a.nombre)+'"></label><label class="field">Fecha para lograrlo<input class="ai" type="date" data-f="fecha" value="'+esc(a.fecha||"")+'"></label><label class="field">Moneda<select data-f="mon"><option value="ARS"'+(a.moneda!=="USD"?" selected":"")+'>Pesos ($)</option><option value="USD"'+(a.moneda==="USD"?" selected":"")+'>Dólares (US$)</option></select></label></div>';
+  h+='<div class="arow"><label class="field">Nombre<input class="ai" data-f="name" maxlength="60" value="'+esc(a.nombre)+'"></label>'+fechaField("Fecha para lograrlo",'data-f="fecha"',a.fecha,!a.fecha)+'<label class="field">Moneda<select data-f="mon"><option value="ARS"'+(a.moneda!=="USD"?" selected":"")+'>Pesos ($)</option><option value="USD"'+(a.moneda==="USD"?" selected":"")+'>Dólares (US$)</option></select></label></div>';
   h+=a.archivado?'<p class="hint">Este ahorro está archivado, por eso no aparece en el inicio.</p>':'<label class="sw"><input type="checkbox" data-f="mostrar"'+(a.mostrar?" checked":"")+'><span>Mostrar en la pantalla inicial</span></label>';
   h+=totalCardHTML(a)+growthHTML(a,box.clientWidth);
   h+='<div class="aacts"><button class="abtn" type="button" data-ahadd="'+esc(ahSel)+'">＋ Agregar plata</button><button class="abtn" type="button" data-ahgasto="'+esc(ahSel)+'">Anotar gasto</button></div>';
@@ -1551,6 +1596,21 @@ function createCat(){
   ahMut(function(o){o.cats.push(c)});
   setTimeout(function(){var f=$("ai-cn-name");if(f)f.focus()},30);
 }
+function fechaField(label,attrs,val,tbd){
+  return '<div class="field fechaf"><span>'+label+'</span><input class="ai" type="date" '+attrs+' value="'+esc(val||"")+'"'+(tbd?" disabled":"")+'><label class="tbd"><input type="checkbox" data-tbd'+(tbd?" checked":"")+'><span>A determinar</span></label></div>';
+}
+function tbdToggle(cb){
+  var box=cb.closest(".fechaf"),inp=box&&box.querySelector('input[type="date"]');if(!inp)return;
+  var isNew=inp.id==="ai-new-fecha";
+  if(cb.checked){
+    inp.value="";inp.disabled=true;
+    if(isNew){ahDraft.f="";ahDraft.tbd=true}else ahMut(function(o){o.fecha=null});
+  }else{
+    inp.disabled=false;
+    if(isNew)ahDraft.tbd=false;
+    try{inp.focus();if(inp.showPicker)inp.showPicker()}catch(er){}
+  }
+}
 function ahChange(t){
   var f=t.dataset.f,cid=t.dataset.cat;
   if(!ahSel||!state.ahorros[ahSel])return;
@@ -1682,6 +1742,7 @@ function openActivos(){
     });
   });
   h+='<h3>Agregar un activo nuevo</h3><div class="row2"><label class="field">Nombre<input id="n-name" maxlength="40" placeholder="Ej.: Meli"></label><label class="field">Tipo<select id="n-cat">'+CATS.map(function(c){return '<option value="'+c[0]+'">'+c[1]+'</option>'}).join("")+'</select></label></div><p class="hint">Se agrega a '+YEAR+'. Después escribí sus valores directo en la tabla.</p>';
+  if(trashList().length)h+='<button type="button" class="mini" data-set="trash">Recuperar un activo borrado ('+trashList().length+')</button>';
   h+='<div class="msg" id="n-msg" role="alert"></div><div class="btns"><button class="btn" type="button" data-close>Cancelar</button><button class="btn primary" type="button" id="a-save">Guardar</button></div>';
   openSheet(h);
 }
@@ -1784,7 +1845,7 @@ function exportAhCsv(){
   var num=function(v){return v==null?"":String(Math.round(v*100)/100).replace(".",",")};
   var out=[["Resumen de ahorros"],["Ahorro","Estado","Moneda","Fecha objetivo","Categoría","Meta","Ahorrado","Gastado","Disponible"]],mov=[];
   L.forEach(function(x){
-    var a=x.a,T=ahTotals(a),mon=a.moneda==="USD"?"Dólares":"Pesos",est=a.archivado?"Archivado":"Activo",fe=a.fecha?fdate(a.fecha):"";
+    var a=x.a,T=ahTotals(a),mon=a.moneda==="USD"?"Dólares":"Pesos",est=a.archivado?"Archivado":"Activo",fe=a.fecha?fdate(a.fecha):"A determinar";
     (a.cats||[]).forEach(function(c){
       var s=catSums(c);
       out.push([a.nombre,est,mon,fe,c.nombre,c.meta>0?num(c.meta):"",num(s.ah),num(s.gas),num(s.disp)]);
@@ -1927,13 +1988,24 @@ document.addEventListener("click",function(e){
     dyNew.anios=(dyNew.anios||[]).filter(function(y){return y!==YEAR});
     dyNew.lecturas=(dyNew.lecturas||[]).filter(function(r){return r.f.indexOf(dyP)!==0});
     var dyLeft=yearList().some(function(y){return y!==YEAR&&visibleIn(dyNew,y)});
-    if(dyLeft)writeAsset(dyId,dyNew);else deleteAsset(dyId);
+    var dyT;
+    if(dyLeft){dyT=trashAsset(dyId,YEAR);writeAsset(dyId,dyNew)}else dyT=deleteAsset(dyId);
     closeSheet();
-    toastUndo("«"+dyA.nombre+"» eliminado de "+YEAR,function(){writeAsset(dyId,dyOld)});return;
+    toastUndo("«"+dyA.nombre+"» eliminado de "+YEAR+". Lo recuperás desde Ajustes → Papelera.",function(){if(dyT)restoreTrash(dyT)});return;
   }
   if((b=t.closest("[data-delasset]"))){
     if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tocá otra vez para eliminar";return}
-    deleteAsset(b.dataset.delasset);closeSheet();toast("Se eliminó el activo");return;
+    var daId=b.dataset.delasset,daName=(state.activos[daId]||{}).nombre||"Activo",daT=deleteAsset(daId);closeSheet();
+    toastUndo("«"+daName+"» eliminado. Lo recuperás desde Ajustes → Papelera.",function(){if(daT)restoreTrash(daT)});return;
+  }
+  if((b=t.closest("[data-trashrestore]"))){
+    var trId=b.dataset.trashrestore,trE=store.activos[trId];
+    if(restoreTrash(trId))toast("Recuperaste «"+(trE?trE.nombre:"el activo")+"»");
+    openPapelera();return;
+  }
+  if((b=t.closest("[data-trashdel]"))){
+    if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tocá otra vez";return}
+    dropTrash(b.dataset.trashdel);openPapelera();return;
   }
   if(t.closest("[data-copyprev]")){copyPrev();return}
   if(t.closest("[data-openact]")){openActivos();return}
@@ -2069,6 +2141,7 @@ document.addEventListener("input",function(e){
 document.addEventListener("change",function(e){
   if(e.target.id==="ai-new-mon")ahDraft.m=e.target.value;
   if(e.target.id==="ai-new-fecha")ahDraft.f=e.target.value;
+  if(e.target.hasAttribute&&e.target.hasAttribute("data-tbd")){tbdToggle(e.target);return}
   var t=e.target;
   if(t.classList&&t.classList.contains("ap")){
     var raw=t.value.trim(),k=pad(Number(t.dataset.m)+1),n=raw?parseNum(raw):null;
@@ -2240,11 +2313,12 @@ document.addEventListener("change",function(e){
 
 /* ---------- ajustes (engranaje) ---------- */
 var SETICO={"csvah":"<path d=\"M12 4v12M7 11l5 5 5-5\"/><path d=\"M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3\"/>","mail":"<path d=\"M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z\"/><path d=\"M22 6l-10 7L2 6\"/>","eye":"<path d=\"M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>","eyeoff":"<path d=\"M17.9 17.9A10.9 10.9 0 0 1 12 19C5 19 1 12 1 12a18.5 18.5 0 0 1 5.1-5.9M9.9 5.1A9.7 9.7 0 0 1 12 5c7 0 11 7 11 7a18.6 18.6 0 0 1-2.2 3.2M1 1l22 22\"/>","imp": "<path d=\"M12 16V4M7 9l5-5 5 5\"/><path d=\"M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3\"/>", "csv": "<path d=\"M12 4v12M7 11l5 5 5-5\"/><path d=\"M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3\"/>", "bak": "<path d=\"M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.200-8-4.500-8-9V6z\"/><path d=\"M9 12l2 2 4-4\"/>", "usd": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 6.500v11M15 9.200c-.5-1-1.600-1.600-3-1.600-1.700 0-3 .9-3 2.200 0 3 6 1.500 6 4.200 0 1.300-1.300 2.200-3 2.200-1.400 0-2.500-.6-3-1.600\"/>", "out": "<path d=\"M9 21H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h4M16 17l5-5-5-5M21 12H9\"/>"};
+SETICO.trash="<path d=\"M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6\"/>";
 function setItem(k,t,d,cls){return '<button type="button" class="setitem'+(cls?" "+cls:"")+'" data-set="'+k+'"><span class="seti"><svg viewBox="0 0 24 24" aria-hidden="true">'+SETICO[k]+'</svg></span><span class="sett"><b>'+t+'</b><small>'+d+'</small></span></button>'}
 function setSwitch(k,ico,t,d,on){return '<button type="button" class="setitem" role="switch" aria-checked="'+(on?"true":"false")+'" data-set="'+k+'"><span class="seti"><svg viewBox="0 0 24 24" aria-hidden="true">'+SETICO[ico]+'</svg></span><span class="sett"><b>'+t+'</b><small>'+d+'</small></span><span class="swt'+(on?" on":"")+'" aria-hidden="true"></span></button>'}
 function openAjustes(){
   var u=auth.currentUser,h=sheetHead("Ajustes","");
-  h+='<div class="setgrp"><div class="setlbl">Datos</div>'+setItem("imp","Importar datos","Desde Excel, CSV o una copia de seguridad")+setItem("csv","Exportar inversiones","La tabla del año que estás viendo (CSV)")+setItem("csvah","Exportar ahorros","Resumen y todos los movimientos (CSV)")+setItem("bak","Copia de seguridad","Descargá todos tus datos en un archivo")+'</div>';
+  h+='<div class="setgrp"><div class="setlbl">Datos</div>'+setItem("imp","Importar datos","Desde Excel, CSV o una copia de seguridad")+setItem("csv","Exportar inversiones","La tabla del año que estás viendo (CSV)")+setItem("csvah","Exportar ahorros","Resumen y todos los movimientos (CSV)")+setItem("bak","Copia de seguridad","Descargá todos tus datos en un archivo")+setItem("trash","Papelera",trashList().length?"Recuperá activos que borraste ("+trashList().length+")":"Recuperá activos que borraste")+'</div>';
   h+='<div class="setgrp"><div class="setlbl">Moneda</div>'+setItem("usd","Dólar","Elegí MEP, Oficial, Blue o CCL, o escribilo a mano")+'</div>';
   h+='<div class="setgrp setsep"><div class="setlbl">Cuenta</div>'+(u&&u.email?'<div class="setmail">'+esc(u.email)+(u.emailVerified?"":' \u00b7 <span class="vtag">sin confirmar</span>')+'</div>':'')+setItem("mail","Cambiar correo","Si lo escribiste mal o querés usar otro")+setItem("out","Cerrar sesión","Salir en este dispositivo","danger")+'</div>';
   openSheet(h);
@@ -2252,6 +2326,7 @@ function openAjustes(){
 function runSet(k){
   if(k==="mail"){openMailChange();return}
   if(k==="imp"){openRestore();return}
+  if(k==="trash"){openPapelera();return}
   if(k==="usd"){openDolar();return}
   closeSheet();
   if(k==="csv")exportCsv();
@@ -2537,7 +2612,7 @@ function applyStore(ns){
     Object.keys(old).forEach(function(id){cloudIds[c][id]=1});
   });
   store=ns;
-  state.activos=clone(ns.activos);state.ahorros=clone(ns.ahorros||{});state.apAll=ns.aportesPorAnio;
+  state.activos=liveAct(ns.activos);state.ahorros=clone(ns.ahorros||{});state.apAll=ns.aportesPorAnio;
   persist();syncAp();renderAll(true);
 }
 function doImport(){
@@ -2761,7 +2836,7 @@ $("btnGear").addEventListener("click",openAjustes);
 function stopListeners(){unsubs.forEach(function(u){try{u()}catch(e){}});unsubs=[]}
 function fbBoot(){
   booted=true;
-  state.activos=clone(store.activos);
+  state.activos=liveAct(store.activos);
   state.loaded=true;state.ready=true;
   state.apAll=store.aportesPorAnio;
   watchAportes();watchDolar();watchAportesAll();watchAhorros();
@@ -2769,7 +2844,7 @@ function fbBoot(){
   if(!Object.keys(store.activos).length&&!Object.keys(store.ahorros).length)toast("Todavía no hay datos. Usá Ajustes → Importar datos para traer los que ya tenías.");
 }
 function applyRemote(){
-  state.activos=clone(store.activos);
+  state.activos=liveAct(store.activos);
   state.apAll=store.aportesPorAnio;
   watchAportes();watchDolar();watchAportesAll();watchAhorros();
   renderAll(false);
