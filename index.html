@@ -1666,7 +1666,7 @@ function openAsset(id){
     h+='<div class="row2"><label class="field">Vendido en<select id="as-sold-m">'+MES.map(function(n,i){return '<option value="'+i+'"'+(i===dm0?" selected":"")+'>'+n+'</option>'}).join("")+'</select></label><label class="field">Año<select id="as-sold-y">'+yearList().map(function(y){return '<option value="'+y+'"'+(y===YEAR?" selected":"")+'>'+y+'</option>'}).join("")+'</select></label></div>';
     h+='<p class="hint">Si sacaste esa plata de tus inversiones, escribila en negativo en «Pusiste este mes» de ese mes, así la ganancia no sale como pérdida.</p><div class="btns" style="justify-content:flex-start"><button class="btn" type="button" data-sell="'+esc(id)+'">Marcar como vendido</button></div>';
   }
-  h+='<div class="btns"><button class="btn danger" type="button" data-delasset="'+esc(id)+'">Eliminar de todos los años</button><button class="btn primary" type="button" data-close>Listo</button></div>';
+  h+='<div class="btns"><button class="btn danger" type="button" data-delyear="'+esc(id)+'">Eliminar de '+YEAR+'</button><button class="btn danger" type="button" data-delasset="'+esc(id)+'">Eliminar de todos los años</button><button class="btn primary" type="button" data-close>Listo</button></div>';
   openSheet(h);
 }
 function openActivos(){
@@ -1919,6 +1919,17 @@ document.addEventListener("click",function(e){
   if((b=t.closest("[data-delread]"))){
     var id=b.dataset.asset,o=clone(state.activos[id]);o.lecturas=o.lecturas.filter(function(r){return r.f!==b.dataset.delread});
     writeAsset(id,o);openAsset(id);return;
+  }
+  if((b=t.closest("[data-delyear]"))){
+    if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tocá otra vez para eliminar de "+YEAR;return}
+    var dyId=b.dataset.delyear,dyA=state.activos[dyId];if(!dyA)return;
+    var dyOld=clone(dyA),dyNew=clone(dyA),dyP=YEAR+"-";
+    dyNew.anios=(dyNew.anios||[]).filter(function(y){return y!==YEAR});
+    dyNew.lecturas=(dyNew.lecturas||[]).filter(function(r){return r.f.indexOf(dyP)!==0});
+    var dyLeft=yearList().some(function(y){return y!==YEAR&&visibleIn(dyNew,y)});
+    if(dyLeft)writeAsset(dyId,dyNew);else deleteAsset(dyId);
+    closeSheet();
+    toastUndo("«"+dyA.nombre+"» eliminado de "+YEAR,function(){writeAsset(dyId,dyOld)});return;
   }
   if((b=t.closest("[data-delasset]"))){
     if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Tocá otra vez para eliminar";return}
